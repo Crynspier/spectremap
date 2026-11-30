@@ -1,0 +1,48 @@
+name: SpectreMap CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  c99-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Table Generator
+        run: python3 tools/gen_tables.py
+      - name: Build & Run C99 Test Suite
+        run: |
+          mkdir -p tests/out build
+          cc -std=c99 -Wall -Wextra -Werror -O3 tests/test_spectremap.c -lm -o build/test_spectremap
+          ./build/test_spectremap
+
+  wasm-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Build no_std Wasm & Check Size (<12 KB)
+        run: |
+          cd wasm
+          cargo build --release --target wasm32-unknown-unknown
+          SIZE=$(stat -c%s target/wasm32-unknown-unknown/release/spectremap_wasm.wasm)
+          echo "Wasm size: $SIZE bytes"
+          test "$SIZE" -lt 12288
+      - name: Verify Wasm Parity in Node
+        run: |
+          node -e "
+            const fs = require('fs');
+            const bytes = fs.readFileSync('wasm/target/wasm32-unknown-unknown/release/spectremap_wasm.wasm');
+            WebAssembly.instantiate(bytes).then(({instance}) => {
+              const e = instance.exports;
+              if (e.sm_query(1.23, -4.56) !== 1) process.exit(1);
+              const out = new Float64Array(e.memory.buffer, e.sm_query_out_ptr(), 16);
+              const tid = (BigInt(out[1]) << 32n) | BigInt(out[0]);
+              if (tid !== 0x174n) process.exit(1);
+              console.log('Wasm parity OK:', tid.toString(16));
+            });
+          "

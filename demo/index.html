@@ -1,0 +1,1107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SpectreMap — Stateless Chiral Aperiodic Monotile Engine</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: #121722;
+    --panel2: #181f2e;
+    --border: #263044;
+    --text: #e6edf7;
+    --muted: #8b9bb4;
+    --accent: #38bdf8;
+    --accent2: #34d399;
+    --warn: #f59e0b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; overflow: hidden; }
+  .app { display: grid; grid-template-columns: 1fr 340px; height: 100vh; }
+  .viewport { position: relative; overflow: hidden; cursor: grab; background: #07090d; }
+  .viewport:active { cursor: grabbing; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #overlay { pointer-events: none; }
+  .hud-top {
+    position: absolute; top: 14px; left: 14px; right: 14px;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    pointer-events: none;
+  }
+  .pill {
+    pointer-events: auto;
+    background: rgba(18, 23, 34, 0.88);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 12px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .badge {
+    font-family: var(--mono); font-size: 11px; font-weight: 700;
+    padding: 2px 7px; border-radius: 999px;
+    background: rgba(52, 211, 153, 0.16); color: var(--accent2);
+    border: 1px solid rgba(52, 211, 153, 0.35);
+  }
+  .split-bar {
+    position: absolute; top: 0; bottom: 0; width: 2px;
+    background: var(--accent); pointer-events: none;
+    box-shadow: 0 0 12px rgba(56, 189, 248, 0.7);
+  }
+  .split-handle {
+    position: absolute; top: 50%; transform: translate(-50%, -50%);
+    width: 28px; height: 46px; border-radius: 8px;
+    background: var(--panel); border: 1.5px solid var(--accent);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; color: var(--accent); cursor: ew-resize; pointer-events: auto;
+    user-select: none;
+  }
+  .side-label {
+    position: absolute; bottom: 14px;
+    background: rgba(11, 14, 20, 0.82); border: 1px solid var(--border);
+    border-radius: 8px; padding: 5px 10px; font-size: 11px; font-weight: 700;
+    letter-spacing: 0.03em; pointer-events: none;
+  }
+  .side-left { left: 14px; color: var(--warn); }
+  .side-right { right: 14px; color: var(--accent2); }
+
+  .sidebar {
+    background: var(--panel); border-left: 1px solid var(--border);
+    padding: 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px;
+  }
+  h1 { font-size: 18px; font-weight: 800; letter-spacing: -0.02em; display: flex; align-items: center; justify-content: space-between; }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 3px; line-height: 1.4; }
+  .section {
+    background: var(--panel2); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 14px;
+  }
+  .sec-title {
+    font-size: 11px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.06em; color: var(--muted); margin-bottom: 10px;
+  }
+  .ctrl-row { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+  .ctrl-row:last-child { margin-bottom: 0; }
+  label { font-size: 12px; color: var(--text); display: flex; justify-content: space-between; }
+  select, button, input[type="range"] { width: 100%; }
+  select, button {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 7px 9px; font-size: 12px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .kv { display: flex; justify-content: space-between; align-items: baseline; padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.05); font-size: 12px; }
+  .kv:last-child { border-bottom: none; }
+  .kv .k { color: var(--muted); }
+  .kv .v { font-family: var(--mono); font-weight: 600; color: var(--text); text-align: right; word-break: break-all; }
+  .kv .v.hi { color: var(--accent); }
+  .kv .v.ok { color: var(--accent2); }
+  .hint { font-size: 11px; color: var(--muted); line-height: 1.45; }
+  @media (max-width: 860px) {
+    .app { grid-template-columns: 1fr; grid-template-rows: 60vh 40vh; }
+    .sidebar { border-left: none; border-top: 1px solid var(--border); }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="viewport" id="viewport">
+    <canvas id="glcanvas"></canvas>
+    <canvas id="overlay"></canvas>
+    <div class="hud-top">
+      <div class="pill">
+        <strong>SpectreMap</strong>
+        <span class="badge" id="wasm-status">Loading Wasm…</span>
+        <span style="color:var(--muted)" id="fps-readout">-- FPS</span>
+      </div>
+      <div class="pill" style="font-family:var(--mono);font-size:11px;color:var(--muted)">
+        Heap: <strong style="color:var(--accent2)">0 B</strong> &middot; Zoom: <span id="zoom-readout">1.0×</span>
+      </div>
+    </div>
+    <div class="split-bar" id="split-bar">
+      <div class="split-handle" id="split-handle" title="Drag to compare">⇄</div>
+    </div>
+    <div class="side-label side-left" id="label-left">SQUARE GRID TILING</div>
+    <div class="side-label side-right" id="label-right">SPECTREMAP (CHIRAL APERIODIC)</div>
+  </div>
+
+  <aside class="sidebar">
+    <div>
+      <h1>SpectreMap <span class="badge">v1.0</span></h1>
+      <p class="sub">Zero-allocation <code>O(log r)</code> stateless spatial engine for the 2023 chiral aperiodic Spectre monotile.</p>
+    </div>
+
+    <div class="section">
+      <div class="sec-title">Comparison &amp; Rendering</div>
+      <div class="ctrl-row">
+        <label>Left Split Comparison</label>
+        <select id="left-mode">
+          <option value="0">Square Grid Tiling (Standard)</option>
+          <option value="1">2-Edge Wang Tiling (Periodic Grid)</option>
+        </select>
+      </div>
+      <div class="ctrl-row">
+        <label>Right Split (SpectreMap Mode)</label>
+        <select id="right-mode">
+          <option value="0">Textured Stone (Chiral Rotated UV)</option>
+          <option value="1">9-Species Metatile Palette</option>
+          <option value="2">Chiral Local UV &amp; Edge SDF</option>
+          <option value="3">Orientation Rose (12 × 30°)</option>
+        </select>
+      </div>
+      <div class="ctrl-row">
+        <label><span>Tile Outline Opacity</span><span id="edge-val">0.35</span></label>
+        <input type="range" id="edge-slider" min="0" max="1" step="0.05" value="0.35" />
+      </div>
+      <div class="btn-row">
+        <button id="btn-reset">Reset View</button>
+        <button id="btn-far">Jump to x = 5,000</button>
+      </div>
+      <div class="ctrl-row" style="margin-top:8px">
+        <label>Custom 256×256 Texture (optional)</label>
+        <input type="file" id="tex-upload" accept="image/*" style="font-size:11px;color:var(--muted)" />
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="sec-title">Live Stateless Inspector (Wasm · 0 B Heap)</div>
+      <div class="kv"><span class="k">World (x, y)</span><span class="v" id="ins-xy">0.00, 0.00</span></div>
+      <div class="kv"><span class="k">64-bit Tile ID</span><span class="v hi" id="ins-id">0x0</span></div>
+      <div class="kv"><span class="k">Supertile Path</span><span class="v" id="ins-path">D:1[0]</span></div>
+      <div class="kv"><span class="k">Species</span><span class="v ok" id="ins-sp">Delta</span></div>
+      <div class="kv"><span class="k">Hierarchy Depth</span><span class="v" id="ins-depth">1</span></div>
+      <div class="kv"><span class="k">Discrete Rotation</span><span class="v" id="ins-rot">0° (step 0)</span></div>
+      <div class="kv"><span class="k">Local UV</span><span class="v" id="ins-uv">0.000, 0.000</span></div>
+      <div class="kv"><span class="k">Edge SDF Dist</span><span class="v" id="ins-ed">0.000</span></div>
+      <div class="kv"><span class="k">Unique Neighbors</span><span class="v ok" id="ins-nb">0</span></div>
+      <div class="kv"><span class="k">Query Latency</span><span class="v" id="ins-us">0.0 µs</span></div>
+    </div>
+
+    <div class="hint">
+      <strong>Controls:</strong> Drag to pan &middot; Scroll to zoom infinitely &middot; Hover any pixel to inspect its exact <code>Z[ζ₁₂]</code> tile, address path, and neighbor ring &middot; Drag the blue divider to compare repetition artifacts.
+    </div>
+  </aside>
+</div>
+
+<script>
+const WASM_BASE64 = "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4///cSAAADARAAAKAQAA1mgAAEVMAADtxP//v/D//wAAAACPAP//Ex///3D/AABYhwAACgEAAGY5AwB4WAIA4i7+/+iH//8AAAAA6iT4/xwV+f8V2wcAlikEAAoBAABgYhkAe3cSAB2y8f+BTvz/AAAAAMEmwv/Bicn/Ptk9AF7FIAAKAQAAoNnHAGBjkQAAYo//IOzi/wAAAAAeERn+4DhT/uHu5gFgAQIBCgEAAKZqJQaFo3gE3V2J/H8SG/8AAAAA/f///wEAAAAAAAAA/v///wEAAAAFAf8CBgQHAAQBBAcGBQcACAEFBwYFBwAIAQQHBgUHAAgBBQcGCAcACAEEBwYIBwAEAQQHBgUDAAgBCAcGBQcACAEIBwYIBwAAAAAAAAAAAAAAAAAAAAAAAAEAAP7///8AAAAAAQAAAAAAAAAKAQAA//////7/////////AQAAAAoBAAD+/////v///wEAAAABAAAACAEAAP/////+////AgAAAAEAAAAGAQAA/f////////8DAAAAAgAAAAYBAAD//////////wIAAAACAAAABAEAAAAAAAACAAAAAwAAAP////8IAQAAAAAAAAAAAAAAAAAAAAAAAAABAAD4////+////wQAAAABAAAACgEAAPb////8//////////z///8KAQAA8v////j///8HAAAAAQAAAAgBAAD2////+f///wsAAAAFAAAABgEAAPH////0////EgAAAAkAAAAGAQAA+f////n///8OAAAACAAAAAQBAAD6/////P///wkAAAAFAAAACAEAAAAAAAAAAAAAAAAAAAAAAAAAAQAA6f////f///8EAAAAEgAAAAoBAADw////6f////D///8TAAAACgEAAN3////y////BwAAABwAAAAIAQAA4f///wQAAAAaAAAAEwAAAAYBAADN////BQAAACcAAAAgAAAABgEAAOT///8OAAAAIwAAAA4AAAAEAQAA5f///wgAAAAbAAAADgAAAAgBAAAAAAAAAAAAAAAAAAAAAAAAAAEAALn////L////LgAAABAAAAAKAQAAq////9L///8FAAAA5////woBAACS////rf///0wAAAAcAAAACAEAAMD///+9////ZQAAAEEAAAAGAQAAl////5T///+cAAAAYwAAAAYBAADe////yf///24AAABTAAAABAEAAND////J////WgAAAD4AAAAIAQAAAAAAAAAAAAAAAAAAAAAAAAABAABE////sv///xkAAACcAAAACgEAAHv///9E////e////6MAAAAKAQAA2P7//5L///83AAAA8QAAAAgBAADx/v//LgAAANoAAACjAAAABgEAAFP+//81AAAAQQEAAAoBAAAGAQAAD////4MAAAAoAQAAbgAAAAQBAAAW////PgAAANUAAACDAAAACAEAAAAAAAAAAAAAAAAAAAAAAAAAAQAAyv3//1H+//94AQAAhQAAAAoBAABc/f//iP7//zUAAABC////CgEAAJ78//9e/f//awIAAPEAAAAIAQAAFv7//+P9//8pAwAAGwIAAAYBAADT/P//oPz//9oEAAAnAwAABgEAAAn///9P/v//YgMAAKICAAAEAQAAhv7//zr+///ZAgAA/QEAAAgBAAAAAAAAAAAAAAAAAAAAAAAAAAEAADH6//+T/f//vgAAANoEAAAKAQAA4vv//zH6///i+///EQUAAAoBAADR9v//nvz//7EBAAB+BwAACAEAAI/3//94AQAAwgYAABEFAAAGAQAAs/L//68BAADtCQAAPAgAAAYBAACC+P//HAQAAC8JAABiAwAABAEAALn4///oAQAAjQYAABwEAAAIAQAAAAAAAAAAAAAAAAAAAAAAAAABAACR7v//sfL//54LAAAeBAAACgEAAC/r//9i9P//rwEAAC/6//8KAQAAXuX//zHr//8eEwAAfgcAAAgBAAD88P//T+///+8YAACvEAAABgEAAA3n//9g5f//QCYAAO0YAAAGAQAAfPj//6/y//+iGgAAzxQAAAQBAABg9P//9fH//4AWAAC8DwAACAEAAAAAAAAAAAAAAAAAAAAAAAAAAQAAPtL//+Ds///RBQAAQCYAAAoBAACP3///PtL//4/f///xJwAACgEAAJ63//9e5f//UQ0AABE7AAAIAQAAb73//54LAABCNQAA8ScAAAYBAAAtl///Tw0AADNOAADiQAAABgEAAO/E//9vIAAAYkgAAKIaAAAEAQAAoMb//wIPAACTMwAAbyAAAAgBAAAAAAAAAAAAAAAAAAAAAAAAAAEAALh2//8rl///hFsAAHEgAAAKAQAAFlz//3yk//9PDQAAPNL//woBAABSLv//GFz//5eWAAAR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";
+const SPECIES_NAMES = ["Gamma (Mystic)", "Delta", "Theta", "Lambda", "Xi", "Pi", "Sigma", "Phi", "Psi"];
+
+const glCanvas = document.getElementById("glcanvas");
+const ovCanvas = document.getElementById("overlay");
+const ovCtx = ovCanvas.getContext("2d");
+const viewport = document.getElementById("viewport");
+const gl = glCanvas.getContext("webgl2", { antialias: false, powerPreference: "high-performance" });
+
+let camX = 0.0, camY = 0.0, camScale = 14.0; // world half-height in tile units
+let splitX = 0.45;
+let leftMode = 0, rightMode = 0, edgeAlpha = 0.35;
+let wasmApi = null;
+let hoverPoly = null, hoverNeighbors = [];
+
+// Generate a rich seamless 256x256 procedural stone/ceramic texture
+function makeProceduralTexture() {
+  const N = 256;
+  const data = new Uint8Array(N * N * 4);
+  const hash2 = (x, y) => {
+    let n = Math.imul(x, 374761393) + Math.imul(y, 668265263);
+    n = (n ^ (n >>> 13)) >>> 0;
+    n = Math.imul(n, 1274126177) >>> 0;
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+  };
+  const smoothNoise = (u, v, freq) => {
+    const x = u * freq, y = v * freq;
+    const ix = Math.floor(x), iy = Math.floor(y);
+    const fx = x - ix, fy = y - iy;
+    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    const x0 = ((ix % freq) + freq) % freq, x1 = (x0 + 1) % freq;
+    const y0 = ((iy % freq) + freq) % freq, y1 = (y0 + 1) % freq;
+    const a = hash2(x0, y0), b = hash2(x1, y0), c = hash2(x0, y1), d = hash2(x1, y1);
+    return (a * (1 - sx) + b * sx) * (1 - sy) + (c * (1 - sx) + d * sx) * sy;
+  };
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const u = x / N, v = y / N;
+      const n1 = smoothNoise(u, v, 4);
+      const n2 = smoothNoise(u + 0.13 * n1, v - 0.11 * n1, 8);
+      const n3 = smoothNoise(u, v, 16);
+      const n4 = smoothNoise(u, v, 32);
+      const fbm = 0.45 * n1 + 0.30 * n2 + 0.17 * n3 + 0.08 * n4;
+      // Distinct diagonal vein feature so grid repetition is super obvious!
+      const vein = Math.pow(Math.abs(Math.sin((u * 2.0 + v * 1.0 + 0.45 * fbm) * Math.PI)), 6.0);
+      const spot = Math.exp(-((u - 0.32) ** 2 + (v - 0.65) ** 2) * 55.0);
+      const r = Math.min(255, Math.max(0, Math.round((0.30 + 0.48 * fbm + 0.25 * vein + 0.22 * spot) * 255)));
+      const g = Math.min(255, Math.max(0, Math.round((0.28 + 0.44 * fbm + 0.16 * vein + 0.10 * spot) * 255)));
+      const b = Math.min(255, Math.max(0, Math.round((0.25 + 0.38 * fbm + 0.08 * vein - 0.05 * spot) * 255)));
+      const idx = (y * N + x) * 4;
+      data[idx] = r; data[idx + 1] = g; data[idx + 2] = b; data[idx + 3] = 255;
+    }
+  }
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  return tex;
+}
+
+const VS_SRC = `#version 300 es
+precision highp float;
+const vec2 POS[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+out vec2 v_uv;
+void main() {
+    gl_Position = vec4(POS[gl_VertexID], 0.0, 1.0);
+    v_uv = POS[gl_VertexID] * 0.5 + 0.5;
+}`;
+
+const FS_SRC = `#version 300 es
+precision highp float;
+precision highp int;
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform vec2 u_res;
+uniform vec2 u_cam;
+uniform float u_scale;
+uniform float u_split;
+uniform int u_left_mode;
+uniform int u_right_mode;
+uniform float u_edge_alpha;
+uniform sampler2D u_tex;
+
+// SpectreMap GLSL ES 3.00 / OpenGL 3.3+ Stateless Chiral Aperiodic Monotile Library
+// Auto-generated LUTs from tools/gen_tables.py — bit-exact parity with spectremap.h
+const int SM_MAX_LEVELS = 12;
+const int SM_ROOT_SPECIES = 1;
+const uint SM_ROOT_SPINE_SLOT = 1u;
+const float SM_HALF_SQRT3 = 0.8660254037844386;
+const vec2 SM_UV_MIN = vec2(-3.8660254, -2.3660254);
+const vec2 SM_UV_INV = vec2(0.2113249, 0.3094011);
+
+const vec2 SM_ROT_CS[12] = vec2[12](
+    vec2(1.0000000, 0.0000000),
+    vec2(0.8660254, 0.5000000),
+    vec2(0.5000000, 0.8660254),
+    vec2(0.0000000, 1.0000000),
+    vec2(-0.5000000, 0.8660254),
+    vec2(-0.8660254, 0.5000000),
+    vec2(-1.0000000, 0.0000000),
+    vec2(-0.8660254, -0.5000000),
+    vec2(-0.5000000, -0.8660254),
+    vec2(-0.0000000, -1.0000000),
+    vec2(0.5000000, -0.8660254),
+    vec2(0.8660254, -0.5000000)
+);
+const vec2 SM_SPECTRE_XY[14] = vec2[14](
+    vec2(0.0000000, 0.0000000),
+    vec2(-1.0000000, 0.0000000),
+    vec2(-1.5000000, 0.8660254),
+    vec2(-2.3660254, 0.3660254),
+    vec2(-2.3660254, -0.6339746),
+    vec2(-3.3660254, -0.6339746),
+    vec2(-3.8660254, -1.5000000),
+    vec2(-3.0000000, -2.0000000),
+    vec2(-2.1339746, -1.5000000),
+    vec2(-1.6339746, -2.3660254),
+    vec2(-0.6339746, -2.3660254),
+    vec2(0.3660254, -2.3660254),
+    vec2(0.8660254, -1.5000000),
+    vec2(0.0000000, -1.0000000)
+);
+const int SM_RULES[72] = int[72](
+    5, 1, -1, 2, 6, 4, 7, 0,
+    4, 1, 4, 7, 6, 5, 7, 0,
+    8, 1, 5, 7, 6, 5, 7, 0,
+    8, 1, 4, 7, 6, 5, 7, 0,
+    8, 1, 5, 7, 6, 8, 7, 0,
+    8, 1, 4, 7, 6, 8, 7, 0,
+    4, 1, 4, 7, 6, 5, 3, 0,
+    8, 1, 8, 7, 6, 5, 7, 0,
+    8, 1, 8, 7, 6, 8, 7, 0
+);
+const ivec4 SM_LEVEL_TX[96] = ivec4[96](
+    ivec4(0, 0, 0, 0),
+    ivec4(-2, 0, 1, 0),
+    ivec4(-1, -2, -1, 1),
+    ivec4(-2, -2, 1, 1),
+    ivec4(-1, -2, 2, 1),
+    ivec4(-3, -1, 3, 2),
+    ivec4(-1, -1, 2, 2),
+    ivec4(0, 2, 3, -1),
+    ivec4(0, 0, 0, 0),
+    ivec4(-8, -5, 4, 1),
+    ivec4(-10, -4, -1, -4),
+    ivec4(-14, -8, 7, 1),
+    ivec4(-10, -7, 11, 5),
+    ivec4(-15, -12, 18, 9),
+    ivec4(-7, -7, 14, 8),
+    ivec4(-6, -4, 9, 5),
+    ivec4(0, 0, 0, 0),
+    ivec4(-23, -9, 4, 18),
+    ivec4(-16, -23, -16, 19),
+    ivec4(-35, -14, 7, 28),
+    ivec4(-31, 4, 26, 19),
+    ivec4(-51, 5, 39, 32),
+    ivec4(-28, 14, 35, 14),
+    ivec4(-27, 8, 27, 14),
+    ivec4(0, 0, 0, 0),
+    ivec4(-71, -53, 46, 16),
+    ivec4(-85, -46, 5, -25),
+    ivec4(-110, -83, 76, 28),
+    ivec4(-64, -67, 101, 65),
+    ivec4(-105, -108, 156, 99),
+    ivec4(-34, -55, 110, 83),
+    ivec4(-48, -55, 90, 62),
+    ivec4(0, 0, 0, 0),
+    ivec4(-188, -78, 25, 156),
+    ivec4(-133, -188, -133, 163),
+    ivec4(-296, -110, 55, 241),
+    ivec4(-271, 46, 218, 163),
+    ivec4(-429, 53, 321, 266),
+    ivec4(-241, 131, 296, 110),
+    ivec4(-234, 62, 213, 131),
+    ivec4(0, 0, 0, 0),
+    ivec4(-566, -431, 376, 133),
+    ivec4(-676, -376, 53, -190),
+    ivec4(-866, -674, 619, 241),
+    ivec4(-490, -541, 809, 539),
+    ivec4(-813, -864, 1242, 807),
+    ivec4(-247, -433, 866, 674),
+    ivec4(-378, -454, 729, 509),
+    ivec4(0, 0, 0, 0),
+    ivec4(-1487, -621, 190, 1242),
+    ivec4(-1054, -1487, -1054, 1297),
+    ivec4(-2351, -866, 433, 1918),
+    ivec4(-2161, 376, 1730, 1297),
+    ivec4(-3405, 431, 2541, 2108),
+    ivec4(-1918, 1052, 2351, 866),
+    ivec4(-1863, 488, 1677, 1052),
+    ivec4(0, 0, 0, 0),
+    ivec4(-4463, -3407, 2974, 1054),
+    ivec4(-5329, -2974, 431, -1489),
+    ivec4(-6818, -5327, 4894, 1918),
+    ivec4(-3844, -4273, 6383, 4271),
+    ivec4(-6387, -6816, 9792, 6381),
+    ivec4(-1924, -3409, 6818, 5327),
+    ivec4(-2976, -3595, 5760, 4028),
+    ivec4(0, 0, 0, 0),
+    ivec4(-11714, -4896, 1489, 9792),
+    ivec4(-8305, -11714, -8305, 10225),
+    ivec4(-18530, -6818, 3409, 15121),
+    ivec4(-17041, 2974, 13634, 10225),
+    ivec4(-26835, 3407, 20019, 16610),
+    ivec4(-15121, 8303, 18530, 6818),
+    ivec4(-14688, 3842, 13203, 8303),
+    ivec4(0, 0, 0, 0),
+    ivec4(-35144, -26837, 23428, 8305),
+    ivec4(-41962, -23428, 3407, -11716),
+    ivec4(-53678, -41960, 38551, 15121),
+    ivec4(-30250, -33655, 50267, 33653),
+    ivec4(-50271, -53676, 77106, 50265),
+    ivec4(-15127, -26839, 53678, 41960),
+    ivec4(-23430, -28324, 45369, 31733),
+    ivec4(0, 0, 0, 0),
+    ivec4(-92231, -38553, 11716, 77106),
+    ivec4(-65392, -92231, -65392, 80515),
+    ivec4(-145907, -53678, 26839, 119068),
+    ivec4(-134191, 23428, 107354, 80515),
+    ivec4(-211299, 26837, 157623, 130784),
+    ivec4(-119068, 65390, 145907, 53678),
+    ivec4(-115659, 30248, 103947, 65390),
+    ivec4(0, 0, 0, 0),
+    ivec4(-276695, -211301, 184462, 65392),
+    ivec4(-330373, -184462, 26837, -92233),
+    ivec4(-422606, -330371, 303532, 119068),
+    ivec4(-238144, -264979, 395765, 264977),
+    ivec4(-395769, -422604, 607068, 395763),
+    ivec4(-119074, -211303, 422606, 330371),
+    ivec4(-184464, -223015, 357210, 249854)
+);
+const int SM_LEVEL_RF[96] = int[96](
+    16, 26, 26, 24, 22, 22, 20, 24,
+    16, 26, 26, 24, 22, 22, 20, 24,
+    16, 26, 26, 24, 22, 22, 20, 24,
+    16, 26, 26, 24, 22, 22, 20, 24,
+    16, 26, 26, 24, 22, 22, 20, 24,
+    16, 26, 26, 24, 22, 22, 20, 24,
+    16, 26, 26, 24, 22, 22, 20, 24,
+    16, 26, 26, 24, 22, 22, 20, 24,
+    16, 26, 26, 24, 22, 22, 20, 24,
+    16, 26, 26, 24, 22, 22, 20, 24,
+    16, 26, 26, 24, 22, 22, 20, 24,
+    16, 26, 26, 24, 22, 22, 20, 24
+);
+const ivec4 SM_ROOT_TX[13] = ivec4[13](
+    ivec4(0, 0, 0, 0),
+    ivec4(-2, 0, 1, 0),
+    ivec4(6, 5, -3, -1),
+    ivec4(-17, -13, 16, 8),
+    ivec4(54, 40, -30, -8),
+    ivec4(-134, -116, 133, 70),
+    ivec4(432, 315, -243, -63),
+    ivec4(-1055, -927, 1054, 558),
+    ivec4(3408, 2480, -1920, -496),
+    ivec4(-8306, -7312, 8305, 4400),
+    ivec4(26838, 19525, -15123, -3905),
+    ivec4(-65393, -57581, 65392, 34648),
+    ivec4(211302, 153720, -119070, -30744)
+);
+const int SM_ROOT_RF[13] = int[13](
+    0, 26, 0, 26, 0, 26, 0, 26, 0, 26, 0, 26, 0
+);
+const vec3 SM_BOUNDS[117] = vec3[117](
+    vec3(-1.93301, -1.93301, 3.95854),
+    vec3(-1.50000, -0.75000, 2.48215),
+    vec3(-1.50000, -0.75000, 2.48215),
+    vec3(-1.50000, -0.75000, 2.48215),
+    vec3(-1.50000, -0.75000, 2.48215),
+    vec3(-1.50000, -0.75000, 2.48215),
+    vec3(-1.50000, -0.75000, 2.48215),
+    vec3(-1.50000, -0.75000, 2.48215),
+    vec3(-1.50000, -0.75000, 2.48215),
+    vec3(-1.28704, 1.91983, 6.38517),
+    vec3(-1.58151, 1.30654, 6.69759),
+    vec3(-1.58151, 1.30654, 6.69759),
+    vec3(-1.58151, 1.30654, 6.69759),
+    vec3(-1.58151, 1.30654, 6.69759),
+    vec3(-1.58151, 1.30654, 6.69759),
+    vec3(-1.58151, 1.30654, 6.69759),
+    vec3(-1.58151, 1.30654, 6.69759),
+    vec3(-1.58151, 1.30654, 6.69759),
+    vec3(-8.15011, 9.17160, 19.43759),
+    vec3(-9.88251, 6.15853, 20.60813),
+    vec3(-9.88251, 6.15853, 20.60813),
+    vec3(-9.88251, 6.15853, 20.60813),
+    vec3(-9.88251, 6.15853, 20.60813),
+    vec3(-9.88251, 6.15853, 20.60813),
+    vec3(-9.88251, 6.15853, 20.60813),
+    vec3(-9.88251, 6.15853, 20.60813),
+    vec3(-9.88251, 6.15853, 20.60813),
+    vec3(-14.88109, 32.71167, 57.43585),
+    vec3(-20.36324, 25.15175, 61.16671),
+    vec3(-20.36324, 25.15175, 61.16671),
+    vec3(-20.36324, 25.15175, 61.16671),
+    vec3(-20.36324, 25.15175, 61.16671),
+    vec3(-20.36324, 25.15175, 61.16671),
+    vec3(-20.36324, 25.15175, 61.16671),
+    vec3(-20.36324, 25.15175, 61.16671),
+    vec3(-20.36324, 25.15175, 61.16671),
+    vec3(-59.90276, 88.87826, 165.68956),
+    vec3(-74.33344, 64.14066, 175.17150),
+    vec3(-74.33344, 64.14066, 175.17150),
+    vec3(-74.33344, 64.14066, 175.17150),
+    vec3(-74.33344, 64.14066, 175.17150),
+    vec3(-74.33344, 64.14066, 175.17150),
+    vec3(-74.33344, 64.14066, 175.17150),
+    vec3(-74.33344, 64.14066, 175.17150),
+    vec3(-74.33344, 64.14066, 175.17150),
+    vec3(-121.36789, 273.98540, 466.40852),
+    vec3(-164.80065, 214.03706, 495.96549),
+    vec3(-164.80065, 214.03706, 495.96549),
+    vec3(-164.80065, 214.03706, 495.96549),
+    vec3(-164.80065, 214.03706, 495.96549),
+    vec3(-164.80065, 214.03706, 495.96549),
+    vec3(-164.80065, 214.03706, 495.96549),
+    vec3(-164.80065, 214.03706, 495.96549),
+    vec3(-164.80065, 214.03706, 495.96549),
+    vec3(-467.26426, 716.07340, 1319.17932),
+    vec3(-580.96151, 521.20122, 1393.91259),
+    vec3(-580.96151, 521.20122, 1393.91259),
+    vec3(-580.96151, 521.20122, 1393.91259),
+    vec3(-580.96151, 521.20122, 1393.91259),
+    vec3(-580.96151, 521.20122, 1393.91259),
+    vec3(-580.96151, 521.20122, 1393.91259),
+    vec3(-580.96151, 521.20122, 1393.91259),
+    vec3(-580.96151, 521.20122, 1393.91259),
+    vec3(-959.85773, 2173.37025, 3686.93554),
+    vec3(-1301.83548, 1701.34002, 3919.66200),
+    vec3(-1301.83548, 1701.34002, 3919.66200),
+    vec3(-1301.83548, 1701.34002, 3919.66200),
+    vec3(-1301.83548, 1701.34002, 3919.66200),
+    vec3(-1301.83548, 1701.34002, 3919.66200),
+    vec3(-1301.83548, 1701.34002, 3919.66200),
+    vec3(-1301.83548, 1701.34002, 3919.66200),
+    vec3(-1301.83548, 1701.34002, 3919.66200),
+    vec3(-3674.40746, 5653.90542, 10400.83617),
+    vec3(-4569.55409, 4119.66627, 10989.22159),
+    vec3(-4569.55409, 4119.66627, 10989.22159),
+    vec3(-4569.55409, 4119.66627, 10989.22159),
+    vec3(-4569.55409, 4119.66627, 10989.22159),
+    vec3(-4569.55409, 4119.66627, 10989.22159),
+    vec3(-4569.55409, 4119.66627, 10989.22159),
+    vec3(-4569.55409, 4119.66627, 10989.22159),
+    vec3(-4569.55409, 4119.66627, 10989.22159),
+    vec3(-7561.29759, 17127.17284, 29042.16096),
+    vec3(-10253.68680, 13410.87933, 30874.41562),
+    vec3(-10253.68680, 13410.87933, 30874.41562),
+    vec3(-10253.68680, 13410.87933, 30874.41562),
+    vec3(-10253.68680, 13410.87933, 30874.41562),
+    vec3(-10253.68680, 13410.87933, 30874.41562),
+    vec3(-10253.68680, 13410.87933, 30874.41562),
+    vec3(-10253.68680, 13410.87933, 30874.41562),
+    vec3(-10253.68680, 13410.87933, 30874.41562),
+    vec3(-28924.19159, 44529.36606, 81900.58895),
+    vec3(-35971.66730, 32450.32514, 86532.93908),
+    vec3(-35971.66730, 32450.32514, 86532.93908),
+    vec3(-35971.66730, 32450.32514, 86532.93908),
+    vec3(-35971.66730, 32450.32514, 86532.93908),
+    vec3(-35971.66730, 32450.32514, 86532.93908),
+    vec3(-35971.66730, 32450.32514, 86532.93908),
+    vec3(-35971.66730, 32450.32514, 86532.93908),
+    vec3(-35971.66730, 32450.32514, 86532.93908),
+    vec3(-59534.32684, 134858.20858, 228663.42503),
+    vec3(-80731.46277, 105599.89077, 243088.73592),
+    vec3(-80731.46277, 105599.89077, 243088.73592),
+    vec3(-80731.46277, 105599.89077, 243088.73592),
+    vec3(-80731.46277, 105599.89077, 243088.73592),
+    vec3(-80731.46277, 105599.89077, 243088.73592),
+    vec3(-80731.46277, 105599.89077, 243088.73592),
+    vec3(-80731.46277, 105599.89077, 243088.73592),
+    vec3(-80731.46277, 105599.89077, 243088.73592),
+    vec3(-227715.32142, 350595.21923, 644816.94232),
+    vec3(-283199.98050, 255497.13103, 681287.35800),
+    vec3(-283199.98050, 255497.13103, 681287.35800),
+    vec3(-283199.98050, 255497.13103, 681287.35800),
+    vec3(-283199.98050, 255497.13103, 681287.35800),
+    vec3(-283199.98050, 255497.13103, 681287.35800),
+    vec3(-283199.98050, 255497.13103, 681287.35800),
+    vec3(-283199.98050, 255497.13103, 681287.35800),
+    vec3(-283199.98050, 255497.13103, 681287.35800)
+);
+const float SM_ROOT_INNER_R[13] = float[13](
+    0.0000, 3.0142, 3.4304, 7.2984, 19.6594, 52.9554, 142.6432, 384.2306, 1034.9820, 2787.8776, 7509.5620, 20228.1193, 54487.4402
+);
+const ivec4 SM_MYSTIC_TX = ivec4(-3, 1, 0, -2);
+
+
+struct SpectreTile {
+    uvec2 tile_id;    // 64-bit canonical ID: x = low 32 bits, y = high 32 bits
+    uint hash;        // Deterministic per-tile hash
+    int rot_step;     // Discrete rotation 0..11 (angle = rot_step * 30 deg)
+    int species;      // Metatile species 0..8 (0 = Gamma/Mystic)
+    int depth;        // Hierarchy depth used
+    vec2 local_xy;    // Canonical Spectre coordinates
+    vec2 uv;          // Normalized [0,1]^2 local UV
+    float edge_dist;  // Signed distance to nearest edge (>0 inside)
+    bool found;
+};
+
+ivec4 sm_z_rot(ivec4 a, int k) {
+    int kk = (k % 12 + 12) % 12;
+    ivec4 r = a;
+    for (int i = 0; i < 12; i++) {
+        if (i >= kk) break;
+        r = ivec4(-r.w, r.x, r.y + r.w, r.z);
+    }
+    return r;
+}
+
+ivec4 sm_z_refl_x(ivec4 a) {
+    return ivec4(-(a.x + a.z), -a.y, a.z, a.y + a.w);
+}
+
+vec2 sm_z_to_xy(ivec4 a) {
+    return vec2(
+        float(a.x) + SM_HALF_SQRT3 * float(a.y) + 0.5 * float(a.z),
+        0.5 * float(a.y) + SM_HALF_SQRT3 * float(a.z) + float(a.w)
+    );
+}
+
+void sm_xf_compose(int r1, bool f1, ivec4 t1, int r2, bool f2, ivec4 t2,
+                   out int ro, out bool fo, out ivec4 to) {
+    ivec4 q = f1 ? sm_z_refl_x(t2) : t2;
+    to = t1 + sm_z_rot(q, r1);
+    if (f1) {
+        ro = (r1 - r2 + 12) % 12;
+        fo = !f2;
+    } else {
+        ro = (r1 + r2) % 12;
+        fo = f2;
+    }
+}
+
+vec2 sm_inv_apply(int rot, bool flip, ivec4 tx, vec2 wp) {
+    vec2 d = wp - sm_z_to_xy(tx);
+    int ir = (12 - rot) % 12;
+    vec2 cs = SM_ROT_CS[ir];
+    vec2 lp = vec2(cs.x * d.x - cs.y * d.y, cs.y * d.x + cs.x * d.y);
+    if (flip) lp.x = -lp.x;
+    return lp;
+}
+
+bool sm_point_in_spectre(vec2 p, out float edge_dist) {
+    bool inside = false;
+    float min_d2 = 1e20;
+    for (int i = 0; i < 14; i++) {
+        vec2 a = SM_SPECTRE_XY[i];
+        vec2 b = SM_SPECTRE_XY[(i + 1) % 14];
+        if (((a.y > p.y) != (b.y > p.y)) &&
+            (p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x)) {
+            inside = !inside;
+        }
+        vec2 ab = b - a;
+        float t = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);
+        vec2 diff = p - (a + t * ab);
+        min_d2 = min(min_d2, dot(diff, diff));
+    }
+    edge_dist = (inside ? 1.0 : -1.0) * sqrt(min_d2);
+    return inside;
+}
+
+uint sm_hash_uvec2(uvec2 id) {
+    uint h = id.x ^ (id.y * 0x9e3779b9u);
+    h ^= h >> 16;
+    h *= 0x85ebca6bu;
+    h ^= h >> 13;
+    h *= 0xc2b2ae35u;
+    h ^= h >> 16;
+    return h;
+}
+
+uvec2 sm_or_slot(uvec2 pid, uint slot_xor, int bit_pos) {
+    if (bit_pos < 32) {
+        pid.x |= (slot_xor << uint(bit_pos));
+        if (bit_pos > 29) pid.y |= (slot_xor >> uint(32 - bit_pos));
+    } else {
+        pid.y |= (slot_xor << uint(bit_pos - 32));
+    }
+    return pid;
+}
+
+SpectreTile spectre_query(vec2 wp) {
+    SpectreTile res;
+    res.tile_id = uvec2(0u);
+    res.hash = 0u;
+    res.rot_step = 0;
+    res.species = 0;
+    res.depth = 0;
+    res.local_xy = vec2(0.0);
+    res.uv = vec2(0.0);
+    res.edge_dist = -1.0;
+    res.found = false;
+
+    float dist = length(wp);
+    int L = 1;
+    for (int i = 1; i < SM_MAX_LEVELS; i++) {
+        if (dist >= SM_ROOT_INNER_R[i]) L = i + 1;
+    }
+
+    // Fixed-size zero-allocation iterative DFS stack
+    int st_lvl[48];
+    int st_sp[48];
+    int st_rf[48];
+    ivec4 st_tx[48];
+    uvec2 st_id[48];
+    int sp_top = 0;
+
+    st_lvl[0] = L;
+    st_sp[0] = SM_ROOT_SPECIES;
+    st_rf[0] = SM_ROOT_RF[L];
+    st_tx[0] = SM_ROOT_TX[L];
+    st_id[0] = uvec2(0u);
+    sp_top = 1;
+
+    for (int iter = 0; iter < 160; iter++) {
+        if (sp_top <= 0) break;
+        sp_top--;
+        int lvl = st_lvl[sp_top];
+        int sp = st_sp[sp_top];
+        int rf = st_rf[sp_top];
+        ivec4 tx = st_tx[sp_top];
+        uvec2 pid = st_id[sp_top];
+        int rot = rf & 15;
+        bool flip = (rf >= 16);
+
+        if (lvl == 0) {
+            vec2 lp = sm_inv_apply(rot, flip, tx, wp);
+            float ed;
+            if (sm_point_in_spectre(lp, ed)) {
+                uvec2 fid = uvec2((pid.x << 1u), (pid.y << 1u) | (pid.x >> 31u));
+                res.tile_id = fid;
+                res.hash = sm_hash_uvec2(fid);
+                res.rot_step = rot;
+                res.species = sp;
+                res.depth = L;
+                res.local_xy = lp;
+                res.uv = (lp - SM_UV_MIN) * SM_UV_INV;
+                res.edge_dist = ed;
+                res.found = true;
+                return res;
+            }
+            if (sp == 0) {
+                int r2; bool f2; ivec4 t2;
+                sm_xf_compose(rot, flip, tx, 1, false, SM_MYSTIC_TX, r2, f2, t2);
+                vec2 lp2 = sm_inv_apply(r2, f2, t2, wp);
+                if (sm_point_in_spectre(lp2, ed)) {
+                    uvec2 fid = uvec2((pid.x << 1u) | 1u, (pid.y << 1u) | (pid.x >> 31u));
+                    res.tile_id = fid;
+                    res.hash = sm_hash_uvec2(fid);
+                    res.rot_step = r2;
+                    res.species = 0;
+                    res.depth = L;
+                    res.local_xy = lp2;
+                    res.uv = (lp2 - SM_UV_MIN) * SM_UV_INV;
+                    res.edge_dist = ed;
+                    res.found = true;
+                    return res;
+                }
+            }
+            continue;
+        }
+
+        int child_lvl = lvl - 1;
+        int base_ts = child_lvl * 8;
+        int base_rule = sp * 8;
+        int bit_pos = 3 * child_lvl;
+        for (int slot = 7; slot >= 0; slot--) {
+            int ch = SM_RULES[base_rule + slot];
+            if (ch < 0) continue;
+            int crf = SM_LEVEL_RF[base_ts + slot];
+            int ro; bool fo; ivec4 to;
+            sm_xf_compose(rot, flip, tx, crf & 15, crf >= 16, SM_LEVEL_TX[base_ts + slot], ro, fo, to);
+            vec2 lp = sm_inv_apply(ro, fo, to, wp);
+            vec3 b = SM_BOUNDS[child_lvl * 9 + ch];
+            vec2 d = lp - b.xy;
+            if (dot(d, d) <= b.z * b.z && sp_top < 48) {
+                st_lvl[sp_top] = child_lvl;
+                st_sp[sp_top] = ch;
+                st_rf[sp_top] = ro + (fo ? 16 : 0);
+                st_tx[sp_top] = to;
+                st_id[sp_top] = sm_or_slot(pid, uint(slot) ^ SM_ROOT_SPINE_SLOT, bit_pos);
+                sp_top++;
+            }
+        }
+    }
+    return res;
+}
+
+
+
+const vec3 SPECIES_PAL[9] = vec3[9](
+    vec3(0.92, 0.37, 0.37),
+    vec3(0.29, 0.65, 0.94),
+    vec3(0.33, 0.78, 0.61),
+    vec3(0.96, 0.73, 0.29),
+    vec3(0.69, 0.49, 0.96),
+    vec3(0.94, 0.51, 0.73),
+    vec3(0.37, 0.80, 0.84),
+    vec3(0.63, 0.84, 0.37),
+    vec3(0.96, 0.57, 0.35)
+);
+
+vec3 hsv2rgb(vec3 c) {
+    vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0/3.0, 1.0/3.0)) * 6.0 - 3.0);
+    return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+}
+
+uint hash2u(ivec2 p) {
+    uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    return h ^ (h >> 16u);
+}
+
+vec3 sampleWang(vec2 wp) {
+    vec2 g = wp * 0.38;
+    ivec2 cell = ivec2(floor(g));
+    vec2 f = fract(g);
+    uint h = hash2u(cell);
+    int r = int(h & 3u);
+    vec2 uv = f;
+    if (r == 1) uv = vec2(1.0 - f.y, f.x);
+    else if (r == 2) uv = vec2(1.0 - f.x, 1.0 - f.y);
+    else if (r == 3) uv = vec2(f.y, 1.0 - f.x);
+    vec3 col = texture(u_tex, uv).rgb;
+    float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+    float line = smoothstep(0.0, 0.03, edge);
+    return mix(col * 0.45, col, mix(1.0, line, u_edge_alpha));
+}
+
+void main() {
+    float aspect = u_res.x / max(1.0, u_res.y);
+    vec2 ndc = v_uv * 2.0 - 1.0;
+    vec2 wp = u_cam + vec2(ndc.x * aspect, ndc.y) * u_scale;
+
+    if (v_uv.x < u_split) {
+        if (u_left_mode == 0) {
+            vec2 uv = wp * 0.38;
+            vec3 col = texture(u_tex, uv).rgb;
+            vec2 f = fract(uv);
+            float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+            float line = smoothstep(0.0, 0.025, edge);
+            col = mix(col * 0.45, col, mix(1.0, line, u_edge_alpha));
+            fragColor = vec4(col, 1.0);
+        } else {
+            fragColor = vec4(sampleWang(wp), 1.0);
+        }
+        return;
+    }
+
+    SpectreTile t = spectre_query(wp);
+    if (!t.found) {
+        fragColor = vec4(0.05, 0.06, 0.09, 1.0);
+        return;
+    }
+
+    float pxSize = (2.0 * u_scale) / max(1.0, u_res.y);
+    float edgeLine = smoothstep(pxSize * 0.8, pxSize * 2.2, t.edge_dist);
+    vec3 col;
+
+    if (u_right_mode == 0) {
+        // Chiral rotated UV texture sampling with subtle per-tile hash variation
+        vec2 offset = vec2(float(t.hash & 255u), float((t.hash >> 8u) & 255u)) / 255.0;
+        vec3 base = texture(u_tex, t.local_xy * 0.38 + offset).rgb;
+        float tint = 0.90 + 0.20 * float((t.hash >> 16u) & 255u) / 255.0;
+        col = base * tint;
+    } else if (u_right_mode == 1) {
+        float shade = 0.82 + 0.28 * float(t.hash & 255u) / 255.0;
+        col = SPECIES_PAL[t.species] * shade;
+    } else if (u_right_mode == 2) {
+        float contour = 0.5 + 0.5 * sin(t.edge_dist * 18.0);
+        col = vec3(t.uv.x, t.uv.y, 0.35 + 0.45 * contour);
+    } else {
+        col = hsv2rgb(vec3(float(t.rot_step) / 12.0, 0.68, 0.88));
+    }
+
+    col = mix(col * 0.22, col, mix(1.0, edgeLine, u_edge_alpha));
+    fragColor = vec4(col, 1.0);
+}`;
+
+function compileShader(type, src) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    throw new Error(gl.getShaderInfoLog(sh));
+  }
+  return sh;
+}
+
+const prog = gl.createProgram();
+gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, VS_SRC));
+gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, FS_SRC));
+gl.linkProgram(prog);
+gl.useProgram(prog);
+
+let mainTex = makeProceduralTexture();
+const uRes = gl.getUniformLocation(prog, "u_res");
+const uCam = gl.getUniformLocation(prog, "u_cam");
+const uScale = gl.getUniformLocation(prog, "u_scale");
+const uSplit = gl.getUniformLocation(prog, "u_split");
+const uLeft = gl.getUniformLocation(prog, "u_left_mode");
+const uRight = gl.getUniformLocation(prog, "u_right_mode");
+const uEdge = gl.getUniformLocation(prog, "u_edge_alpha");
+
+function resize() {
+  const rect = viewport.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  glCanvas.width = Math.max(1, Math.floor(rect.width * dpr));
+  glCanvas.height = Math.max(1, Math.floor(rect.height * dpr));
+  ovCanvas.width = glCanvas.width;
+  ovCanvas.height = glCanvas.height;
+  gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+  updateSplitUI();
+}
+window.addEventListener("resize", resize);
+
+function updateSplitUI() {
+  const pct = (splitX * 100).toFixed(2) + "%";
+  document.getElementById("split-bar").style.left = pct;
+  document.getElementById("label-left").textContent = leftMode === 0 ? "SQUARE GRID TILING" : "WANG TILING (GRID)";
+}
+
+function screenToWorld(clientX, clientY) {
+  const rect = viewport.getBoundingClientRect();
+  const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+  const ny = 1 - ((clientY - rect.top) / rect.height) * 2;
+  const aspect = rect.width / Math.max(1, rect.height);
+  return [camX + nx * aspect * camScale, camY + ny * camScale];
+}
+
+function worldToCanvas(wx, wy) {
+  const aspect = ovCanvas.width / Math.max(1, ovCanvas.height);
+  const nx = (wx - camX) / (aspect * camScale);
+  const ny = (wy - camY) / camScale;
+  return [(nx * 0.5 + 0.5) * ovCanvas.width, (0.5 - ny * 0.5) * ovCanvas.height];
+}
+
+function drawOverlay() {
+  ovCtx.clearRect(0, 0, ovCanvas.width, ovCanvas.height);
+  if (!hoverPoly) return;
+  const drawPoly = (pts, stroke, fill, lw) => {
+    ovCtx.beginPath();
+    for (let i = 0; i < 14; i++) {
+      const [cx, cy] = worldToCanvas(pts[i * 2], pts[i * 2 + 1]);
+      if (i === 0) ovCtx.moveTo(cx, cy); else ovCtx.lineTo(cx, cy);
+    }
+    ovCtx.closePath();
+    if (fill) { ovCtx.fillStyle = fill; ovCtx.fill(); }
+    ovCtx.strokeStyle = stroke;
+    ovCtx.lineWidth = lw;
+    ovCtx.stroke();
+  };
+  for (const nb of hoverNeighbors) {
+    drawPoly(nb, "rgba(52, 211, 153, 0.85)", "rgba(52, 211, 153, 0.14)", 2);
+  }
+  drawPoly(hoverPoly, "#38bdf8", "rgba(56, 189, 248, 0.24)", 3);
+}
+
+function formatPath(tid, depth) {
+  const path = tid >> 1n;
+  const sub = Number(tid & 1n);
+  const slots = [];
+  for (let l = Math.max(1, depth) - 1; l >= 0; l--) {
+    slots.push(Number(((path >> BigInt(3 * l)) & 7n) ^ 1n));
+  }
+  return `D:${slots.join(".")}[${sub}]`;
+}
+
+function inspectAt(wx, wy) {
+  if (!wasmApi) return;
+  const t0 = performance.now();
+  const nbCount = wasmApi.sm_query_with_neighbors(wx, wy);
+  const us = (performance.now() - t0) * 1000;
+  const out = new Float64Array(wasmApi.memory.buffer, wasmApi.sm_query_out_ptr(), 16);
+  if (out[15] < 0.5) { hoverPoly = null; hoverNeighbors = []; return; }
+  const tid = (BigInt(out[1]) << 32n) | BigInt(out[0]);
+  const rot = Math.round(out[4]);
+  const sp = Math.round(out[5]);
+  const depth = Math.round(out[6]);
+
+  document.getElementById("ins-xy").textContent = `${wx.toFixed(2)}, ${wy.toFixed(2)}`;
+  document.getElementById("ins-id").textContent = `0x${tid.toString(16)}`;
+  document.getElementById("ins-path").textContent = formatPath(tid, depth);
+  document.getElementById("ins-sp").textContent = SPECIES_NAMES[sp] || "Unknown";
+  document.getElementById("ins-depth").textContent = String(depth);
+  document.getElementById("ins-rot").textContent = `${rot * 30}° (step ${rot})`;
+  document.getElementById("ins-uv").textContent = `${out[10].toFixed(3)}, ${out[11].toFixed(3)}`;
+  document.getElementById("ins-ed").textContent = out[12].toFixed(3);
+  document.getElementById("ins-nb").textContent = String(nbCount);
+  document.getElementById("ins-us").textContent = `${us.toFixed(1)} µs`;
+
+  hoverPoly = Array.from(new Float64Array(wasmApi.memory.buffer, wasmApi.sm_poly_out_ptr(), 28));
+  hoverNeighbors = [];
+  const nbAll = new Float64Array(wasmApi.memory.buffer, wasmApi.sm_neighbor_polys_ptr(), nbCount * 28);
+  for (let i = 0; i < nbCount; i++) {
+    hoverNeighbors.push(Array.from(nbAll.subarray(i * 28, (i + 1) * 28)));
+  }
+}
+
+// Mouse / Wheel / Split interactions
+let draggingCam = false, draggingSplit = false, lastX = 0, lastY = 0;
+document.getElementById("split-handle").addEventListener("mousedown", e => {
+  e.stopPropagation(); draggingSplit = true;
+});
+viewport.addEventListener("mousedown", e => {
+  draggingCam = true; lastX = e.clientX; lastY = e.clientY;
+});
+window.addEventListener("mouseup", () => { draggingCam = false; draggingSplit = false; });
+window.addEventListener("mousemove", e => {
+  const rect = viewport.getBoundingClientRect();
+  if (draggingSplit) {
+    splitX = Math.min(0.95, Math.max(0.05, (e.clientX - rect.left) / rect.width));
+    updateSplitUI();
+    return;
+  }
+  if (draggingCam) {
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    const worldPerPx = (2 * camScale) / Math.max(1, rect.height);
+    camX -= dx * worldPerPx;
+    camY += dy * worldPerPx;
+  }
+  if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
+    const [wx, wy] = screenToWorld(e.clientX, e.clientY);
+    inspectAt(wx, wy);
+  }
+});
+viewport.addEventListener("wheel", e => {
+  e.preventDefault();
+  const [wx0, wy0] = screenToWorld(e.clientX, e.clientY);
+  const factor = Math.exp(e.deltaY * 0.0012);
+  camScale = Math.min(4000, Math.max(1.2, camScale * factor));
+  const [wx1, wy1] = screenToWorld(e.clientX, e.clientY);
+  camX += (wx0 - wx1);
+  camY += (wy0 - wy1);
+  document.getElementById("zoom-readout").textContent = (14.0 / camScale).toFixed(2) + "×";
+}, { passive: false });
+
+document.getElementById("left-mode").addEventListener("change", e => { leftMode = +e.target.value; updateSplitUI(); });
+document.getElementById("right-mode").addEventListener("change", e => { rightMode = +e.target.value; });
+document.getElementById("edge-slider").addEventListener("input", e => {
+  edgeAlpha = +e.target.value;
+  document.getElementById("edge-val").textContent = edgeAlpha.toFixed(2);
+});
+document.getElementById("btn-reset").addEventListener("click", () => {
+  camX = 0; camY = 0; camScale = 14;
+  document.getElementById("zoom-readout").textContent = "1.00×";
+});
+document.getElementById("btn-far").addEventListener("click", () => {
+  camX = 5000; camY = -3200; camScale = 14;
+  inspectAt(camX, camY);
+});
+document.getElementById("tex-upload").addEventListener("change", e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    gl.bindTexture(gl.TEXTURE_2D, mainTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    gl.generateMipmap(gl.TEXTURE_2D);
+  };
+  img.src = URL.createObjectURL(file);
+});
+
+async function loadWasm() {
+  try {
+    let bytes;
+    try {
+      const resp = await fetch("spectremap.wasm");
+      if (!resp.ok) throw new Error("fetch failed");
+      bytes = await resp.arrayBuffer();
+    } catch {
+      const bin = atob(WASM_BASE64);
+      const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      bytes = u8.buffer;
+    }
+    const { instance } = await WebAssembly.instantiate(bytes);
+    wasmApi = instance.exports;
+    document.getElementById("wasm-status").textContent = `Wasm ${(bytes.byteLength / 1024).toFixed(1)} KB`;
+    inspectAt(0.5, 0.5);
+  } catch (err) {
+    document.getElementById("wasm-status").textContent = "Wasm Error";
+    console.error(err);
+  }
+}
+
+let frames = 0, lastFpsT = performance.now();
+function frame() {
+  gl.uniform2f(uRes, glCanvas.width, glCanvas.height);
+  gl.uniform2f(uCam, camX, camY);
+  gl.uniform1f(uScale, camScale);
+  gl.uniform1f(uSplit, splitX);
+  gl.uniform1i(uLeft, leftMode);
+  gl.uniform1i(uRight, rightMode);
+  gl.uniform1f(uEdge, edgeAlpha);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  drawOverlay();
+
+  frames++;
+  const now = performance.now();
+  if (now - lastFpsT > 500) {
+    document.getElementById("fps-readout").textContent = `${Math.round(frames * 1000 / (now - lastFpsT))} FPS`;
+    frames = 0; lastFpsT = now;
+  }
+  requestAnimationFrame(frame);
+}
+
+resize();
+loadWasm();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
