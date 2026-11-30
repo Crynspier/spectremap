@@ -2,6 +2,8 @@
 
 **Zero-allocation, $O(\log r)$ stateless spatial query engine and shader library for the chiral aperiodic monotile ("Spectre" / `Tile(1,1)`).**
 
+**[Live Interactive Demo](https://crynspier.github.io/spectremap/)**
+
 Based on Smith, Myers, Kaplan, and Goodman-Strauss (2023), *"A chiral aperiodic monotile"* (`arXiv:2305.17743`). Given any continuous 2D coordinate $(x, y) \in \mathbb{R}^2$, `SpectreMap` deterministically returns the enclosing Spectre tile's canonical level-invariant 64-bit address, metatile species (`Gamma`..`Psi`), discrete $30^\circ$ rotation, local UV coordinates, signed edge distance, and all unique edge-adjacent neighbors—with **`0 bytes` of heap allocation** and zero cached geometry.
 
 ## Highlights
