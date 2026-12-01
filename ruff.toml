@@ -1,0 +1,7 @@
+line-length = 88
+
+[lint]
+select = ["E", "F", "W", "B", "UP", "SIM", "C90"]
+
+[lint.mccabe]
+max-complexity = 15

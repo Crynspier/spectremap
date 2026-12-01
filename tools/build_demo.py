@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Bundle shaders/spectremap.glsl + demo/spectremap.wasm into standalone demo/index.html."""
-import base64
+"""Sync shaders/spectremap.glsl and compiled Wasm into demo/ for GitHub Pages."""
 import pathlib
+import shutil
 
 repo = pathlib.Path(__file__).resolve().parent.parent
-tpl = (repo / "demo" / "template.html").read_text(encoding="utf-8")
-glsl = (repo / "shaders" / "spectremap.glsl").read_text(encoding="utf-8")
-wasm_b64 = base64.b64encode((repo / "demo" / "spectremap.wasm").read_bytes()).decode("ascii")
-
-out = tpl.replace("__SPECTREMAP_GLSL__", glsl).replace("__SPECTREMAP_WASM_BASE64__", wasm_b64)
-(repo / "demo" / "index.html").write_text(out, encoding="utf-8", newline="\n")
-print(f"Built standalone demo/index.html ({len(out):,} bytes)")
+shutil.copy2(repo / "shaders" / "spectremap.glsl", repo / "demo" / "spectremap.glsl")
+wasm_src = (
+    repo / "wasm" / "target" / "wasm32-unknown-unknown" / "release"
+    / "spectremap_wasm.wasm"
+)
+if wasm_src.exists():
+    shutil.copy2(wasm_src, repo / "demo" / "spectremap.wasm")
+print("Synced demo/spectremap.glsl and demo/spectremap.wasm.")

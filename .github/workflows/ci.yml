@@ -6,28 +6,38 @@ on:
   pull_request:
 
 jobs:
-  c99-tests:
+  c99-and-python:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Verify Table Generator
-        run: python3 tools/gen_tables.py
-      - name: Build & Run C99 Test Suite
+      - name: Install cppcheck & ruff
+        run: |
+          sudo apt-get update && sudo apt-get install -y cppcheck
+          pip install ruff
+      - name: Lint Python & Verify Table Generator
+        run: |
+          ruff check .
+          python3 tools/gen_tables.py
+      - name: Static Analysis (cppcheck & gcc -fanalyzer) + C99 Tests
         run: |
           mkdir -p tests/out build
-          cc -std=c99 -Wall -Wextra -Werror -O3 tests/test_spectremap.c -lm -o build/test_spectremap
+          cppcheck --enable=warning,performance,portability,style --error-exitcode=1 --std=c99 tests/test_spectremap.c
+          cc -std=c99 -Wall -Wextra -Werror -Wpedantic -Wshadow -Wconversion -Wstrict-prototypes -O2 -fanalyzer tests/test_spectremap.c -lm -o build/test_spectremap
           ./build/test_spectremap
 
-  wasm-build:
+  rust-and-wasm:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
+          components: clippy
           targets: wasm32-unknown-unknown
-      - name: Build no_std Wasm & Check Size (<12 KB)
+      - name: Host Unit Tests, Clippy (-D warnings) & Wasm Size Gate (<12 KB)
         run: |
           cd wasm
+          cargo test
+          cargo clippy --target wasm32-unknown-unknown -- -D warnings
           cargo build --release --target wasm32-unknown-unknown
           SIZE=$(stat -c%s target/wasm32-unknown-unknown/release/spectremap_wasm.wasm)
           echo "Wasm size: $SIZE bytes"
@@ -46,3 +56,15 @@ jobs:
               console.log('Wasm parity OK:', tid.toString(16));
             });
           "
+
+  frontend-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Lint Demo HTML/CSS/JS
+        run: |
+          npx --yes @biomejs/biome lint demo/
+          npx --yes htmlhint demo/index.html

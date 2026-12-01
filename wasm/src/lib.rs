@@ -9,18 +9,18 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
 }
 
-const HALF_SQRT3: f64 = 0.86602540378443864676372317075294;
+const HALF_SQRT3: f64 = 0.8660254037844386;
 const ROT_COS: [f64; 12] = [
-     1.0,                 0.86602540378443865,  0.5,
-     0.0,                -0.5,                 -0.86602540378443865,
-    -1.0,                -0.86602540378443865, -0.5,
-     0.0,                 0.5,                  0.86602540378443865,
+     1.0,                 0.8660254037844386,  0.5,
+     0.0,                -0.5,                -0.8660254037844386,
+    -1.0,                -0.8660254037844386, -0.5,
+     0.0,                 0.5,                 0.8660254037844386,
 ];
 const ROT_SIN: [f64; 12] = [
-     0.0,                 0.5,                  0.86602540378443865,
-     1.0,                 0.86602540378443865,  0.5,
-     0.0,                -0.5,                 -0.86602540378443865,
-    -1.0,                -0.86602540378443865, -0.5,
+     0.0,                 0.5,                 0.8660254037844386,
+     1.0,                 0.8660254037844386,  0.5,
+     0.0,                -0.5,                -0.8660254037844386,
+    -1.0,                -0.8660254037844386, -0.5,
 ];
 
 #[inline]
@@ -104,8 +104,7 @@ fn point_in_spectre(px: f64, py: f64) -> (bool, f64) {
         }
         let abx = bx - ax;
         let aby = by - ay;
-        let mut t = ((px - ax) * abx + (py - ay) * aby) / (abx * abx + aby * aby);
-        if t < 0.0 { t = 0.0; } else if t > 1.0 { t = 1.0; }
+        let t = (((px - ax) * abx + (py - ay) * aby) / (abx * abx + aby * aby)).clamp(0.0, 1.0);
         let dx = px - (ax + t * abx);
         let dy = py - (ay + t * aby);
         let d2 = dx * dx + dy * dy;
@@ -357,5 +356,33 @@ pub extern "C" fn sm_query_with_neighbors(x: f64, y: f64) -> i32 {
             i += 1;
         }
         count as i32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_c99_reference_sample() {
+        let h = query_internal(1.23, -4.56).expect("tile hit");
+        assert_eq!(h.tile_id, 0x174);
+        assert_eq!(h.rot, 10);
+        assert_eq!(h.species, 7);
+        assert!(h.edge_dist >= 0.0);
+    }
+
+    #[test]
+    fn finds_tiles_across_logarithmic_scales() {
+        for &(x, y) in &[(0.1, 0.2), (-45.3, 18.7), (12500.0, -8400.0), (1_500_000.0, 750_000.0)] {
+            let h = query_internal(x, y).expect("tile hit at scale");
+            assert!(h.rot < 12 && h.species < 9);
+        }
+    }
+
+    #[test]
+    fn neighbor_count_within_valid_bounds() {
+        let nb = sm_query_with_neighbors(1.23, -4.56);
+        assert!((4..=10).contains(&nb), "unexpected neighbor count: {nb}");
     }
 }
